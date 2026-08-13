@@ -1,0 +1,700 @@
+<title>EP04 復刻 Kaleido：把配色變成一道物理題</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="tutorial.css">
+
+<header class="masthead">
+  <div class="wrap">
+    <p class="eyebrow">EP04 · 連結體視覺化</p>
+    <h1>復刻 Kaleido：把配色變成一道物理題</h1>
+    <p class="standfirst">
+      100 顆果蠅單神經元、一篇 2018 年的演算法論文、一個從零寫起的管線。
+      這份教材記錄的不是「怎麼照著論文做」，而是照著做的時候，
+      有哪些東西論文沒說、而且錯了也不會有人告訴你。
+    </p>
+    <p class="meta">
+      素材：FlyCircuit 100 顆單神經元的 AmiraMesh 形變體積（<code>*_seg001_warp_volume.am</code>）<br>
+      原論文：Wang et al. 2018, <em>Neuroinformatics</em>, doi:10.1007/s12021-018-9363-3<br>
+      全部數字取自實際執行結果，未經美化。程式在 <code>../kaleido/</code>，管線在 <code>../run_kaleido.py</code>。
+    </p>
+  </div>
+</header>
+
+<div class="wrap">
+
+<p class="lede">
+  Kaleido 要解的問題聽起來不像科學：一萬顆糾纏在一起的神經元疊在同一顆虛擬腦裡，
+  怎麼上色才能讓人分得開？論文的答案很漂亮——把配色重新定義成一個能量最小化問題，
+  用 Monte Carlo 去解。這份教材把它在 100 顆神經元上完整重做一遍。
+</p>
+
+<p>
+  結果是：演算法本身照著做就會動，而且驗證得出來是對的。
+  真正花掉時間的是別的東西——資料裡有兩種強度尺度而檔頭不說，
+  論文的距離定義其實不對稱，總能量是個會騙人的指標，
+  以及同一個資料特性會在管線的兩個不同階段各咬你一次、方向還相反。
+</p>
+
+<h3>這一輪抓到的錯誤</h3>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>#</th><th>錯誤</th><th>怎麼發現的</th></tr></thead>
+  <tbody>
+    <tr><td>1</td><td>逐體素做四捨五入貼進共同網格</td><td>推導時發現半數進位在整數平移下不可交換，改成剛體整數位移</td></tr>
+    <tr><td>2</td><td>比較圖的尾部先把 20 次隨機抽樣逐對平均</td><td>圖畫出來方向是反的——尾巴被平均掉了</td></tr>
+    <tr><td>3</td><td>記憶體圖拿「壓縮且裁切」的檔案大小當基準外推</td><td>實際量了五種表示法的大小，發現基準選錯</td></tr>
+    <tr><td>4</td><td>PIL 預設點陣字型畫不出 <code>µ</code> 與 <code>×</code></td><td>看圖發現豆腐字，改成查字型 cmap 的自動檢查</td></tr>
+    <tr><td>5</td><td>k=10,000 的誤差為 0，在對數軸上整個點消失</td><td>看圖發現線斷在 3,000</td></tr>
+    <tr><td>6</td><td>把自己標題裡的中文刪節號當成繪圖雜訊</td><td>放大看才發現那是「……」</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>
+  另外還有四件事不是我的錯，是資料本身的坑，下面會逐一說明：
+  第一批拿到的檔案根本不在標準腦座標系；100 個體積共用座標系但不共用體素格；
+  同一批檔案裡有兩種強度尺度；41.5% 的可見體素被不只一顆神經元佔據。
+</p>
+
+
+<h2><span class="act">第 1 幕</span>先確認前提，再開始做</h2>
+
+<p>
+  第一批拿到的是 <code>*_seg001.am</code>。掃過 100 個檔頭之後，狀況是這樣：
+  約 50 種不同的 lattice 尺寸、<code>byte</code> 與 <code>ushort</code> 混雜、每個檔的 BoundingBox 都不同。
+</p>
+
+<p>
+  這不是格式問題，是階段問題。Kaleido 的步驟一寫得很清楚：
+  「先把單一神經元影像轉入標準腦」。沒有共同座標系，
+  步驟二的 <code>d<sub>ij</sub></code>（兩兩空間距離）在物理上沒有意義，
+  整個能量函數就失去依據。這批是原始共軛焦座標系裡的分割結果，還沒形變。
+</p>
+
+<p>
+  換成 <code>*_seg001_warp_volume.am</code> 之後才對。驗證方式不是看圖，是算：
+  每個檔的體素尺寸由 BoundingBox 與 lattice 反推，
+  100 個全部是 1.0 µm 等向，最大偏差 3.03×10⁻⁶。
+</p>
+
+<div class="note">
+  <span class="tag">為什麼值得先查</span>
+  <p>
+    Warp 版的 lattice 尺寸<strong>還是每顆都不同</strong>——從 128×168×77 到 872×399×290。
+    很容易誤判成「跟前一批一樣沒對齊」。但這次的不同是因為每個檔<strong>裁切到自己的外接盒</strong>，
+    BoundingBox 負責把它放回共同座標系。判準是體素尺寸一不一致，不是 lattice 尺寸一不一致。
+  </p>
+</div>
+
+<div class="stat-row">
+  <div class="stat"><b>100</b><span>顆神經元</span></div>
+  <div class="stat"><b>1.0 µm</b><span>等向體素，100 個檔一致</span></div>
+  <div class="stat"><b>923×512×353</b><span>共同網格</span></div>
+  <div class="stat"><b>166.8 M</b><span>網格體素數</span></div>
+</div>
+
+
+<h2><span class="act">第 2 幕</span>讀檔器，以及六個目視看不出來的檢查</h2>
+
+<p>
+  自己寫了一份 AmiraMesh 讀檔器（<code>kaleido/amreader.py</code>）。這種格式不難，
+  難的是錯了不會爆炸：檔頭解析錯誤會得到一個<strong>大小正確但形狀或位置錯誤</strong>的陣列，
+  之後畫出來還是一顆漂亮的神經元。
+</p>
+
+<p>所以六個檢查全部針對「圖看不出來」的失效模式：</p>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>檢查</th><th>擋住什麼</th><th>結果</th></tr></thead>
+  <tbody>
+    <tr><td>Content 字串與 define Lattice 一致</td><td>檔頭兩處自相矛盾</td><td>100 個檔通過</td></tr>
+    <tr><td>解壓長度<strong>剛好</strong>等於 nx·ny·nz·itemsize</td><td>形狀轉置仍能通過 ≥ 檢查</td><td>100 個檔通過</td></tr>
+    <tr><td>三維互異的檔必須讀成 [z,y,x]</td><td>軸序顛倒</td><td>99/100 檔三維互異，全數正確</td></tr>
+    <tr><td>體素尺寸 1.0 µm 等向</td><td>共同座標系的前提不成立</td><td>最大偏差 3.03×10⁻⁶</td></tr>
+    <tr><td>各體積原點的次體素相位</td><td>見下方</td><td>x/y/z 各有 99/94/97 個相異值</td></tr>
+    <tr><td>寫出再讀回逐位元相同</td><td>輸出端的靜默損壞</td><td>通過</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note catch">
+  <span class="tag">資料的坑</span>
+  <p>
+    第五個檢查本來是想確認「原點都落在整數格上」，結果是<strong>反過來</strong>：
+    100 個體積的原點小數部分近乎均勻散布在 [0, 1) µm，而且彼此都不同。
+    它們<strong>共用座標系，但不共用體素格</strong>。
+  </p>
+  <p>
+    後果：把每個體積位移貼進同一個整數網格時，每顆最多偏 0.498 µm，
+    兩顆之間相對最多偏約 1 µm。這在渲染圖上完全看不出來。
+  </p>
+  <p>
+    處理方式是把它切成兩件事——<strong>距離一律用浮點微米座標算，永遠不碰網格索引</strong>；
+    只有最後要點陣化成影像時才付這個四捨五入的代價。這樣次體素相位只影響一張圖，不影響整個能量函數。
+  </p>
+</div>
+
+
+<h2><span class="act">第 3 幕</span>步驟一：疊起來之後，近一半的畫面是有爭議的</h2>
+
+<p>
+  論文的步驟一有一句話很容易當成邊角案例讀過去：
+  「有些體素會同時被一顆以上的神經元佔據——此時只記錄該體素上強度最高的那顆」。
+</p>
+
+<p>在這批資料裡，這句話決定了將近一半的畫面內容：</p>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>被幾顆神經元佔據</th><th>體素數</th><th>佔已佔用體素</th></tr></thead>
+  <tbody>
+    <tr><td>1 顆</td><td class="num">9,176,578</td><td class="num">58.51%</td></tr>
+    <tr><td>2 顆</td><td class="num">3,517,925</td><td class="num">22.43%</td></tr>
+    <tr><td>3 顆</td><td class="num">1,469,995</td><td class="num">9.37%</td></tr>
+    <tr><td>4 顆</td><td class="num">657,080</td><td class="num">4.19%</td></tr>
+    <tr><td>5 顆以上</td><td class="num">863,233</td><td class="num">5.50%</td></tr>
+    <tr><td><strong>2 顆以上（有爭議）</strong></td><td class="num"><strong>6,508,233</strong></td><td class="num"><strong>41.49%</strong></td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>
+  100 顆神經元的非零體素加總是 28,823,759，聯集卻只有 15,684,811——
+  佔共同網格的 9.40%。也就是說，有一半的訊號在搶同一批格子。
+  「取強度最高者」不是收尾用的小規則，它是主要的合成規則。
+</p>
+
+
+<h2><span class="act">第 4 幕</span>同一個事實咬人第一次：兩種強度尺度</h2>
+
+<p>
+  既然勝負由強度決定，那就得問一句：這些強度可比嗎？
+</p>
+
+<p>
+  100 個檔的檔頭全部寫 <code>ushort</code>。但實際值域分成兩群——
+  <strong>24 個檔的最大值是 255，76 個檔是 4095</strong>。
+  檔頭沒有任何地方提到這件事。
+</p>
+
+<figure class="plot wide">
+  <img src="img/normalisation.png" alt="左：100 個體積的檔內最大值，明顯分成 255 與 4095 兩層。右：直接比較儲存值時，24 個低值域體積失去 1,273,100 個體素、得到 0 個。">
+  <figcaption>
+    左：依檔內最大值排序的 100 個體積，乾淨地分成兩層。
+    右：若直接比較儲存值來決定體素歸屬，低值域那 24 個體積的下場。
+  </figcaption>
+</figure>
+
+<p>
+  我把兩種做法都跑了一遍，比較體素歸屬的差異。結果是<strong>完全單向</strong>的：
+</p>
+
+<div class="stat-row">
+  <div class="stat"><b>1,273,100</b><span>直接比較儲存值時改變歸屬的體素</span></div>
+  <div class="stat"><b>19.6%</b><span>佔全部有爭議體素</span></div>
+  <div class="stat"><b>−1,273,100</b><span>24 個低值域體積失去</span></div>
+  <div class="stat"><b>0</b><span>24 個低值域體積得到</span></div>
+</div>
+
+<p>
+  一個都沒贏。這不是雜訊，是系統性偏差：
+  值域 0–4095 的體積在任何一場競爭裡都比值域 0–255 的體積「亮」16 倍。
+  所以每顆體積都先除以自己的最大值再比。
+</p>
+
+<div class="note">
+  <span class="tag">這件事的形狀</span>
+  <p>
+    值得注意的是這個錯誤的<strong>可見度</strong>：兩種做法畫出來的圖都是一顆漂亮的果蠅腦，
+    差別是 127 萬個體素換了主人。沒有任何渲染參數能讓你看出來，
+    只有把兩個版本的歸屬陣列相減才會浮現。
+  </p>
+</div>
+
+
+<h2><span class="act">第 5 幕</span>步驟二：論文的距離定義不對稱</h2>
+
+<p>
+  論文的作法：每顆神經元隨機取 100 個體素；
+  對第一顆的每個取樣體素，找出第二顆的取樣體素中最近的一個；
+  兩顆的距離是這 100 個距離的平均。
+</p>
+
+<p>
+  照字面實作會得到一個問題：這個定義是<strong>有方向的</strong>。
+  從 i 的取樣到 j 的取樣，和從 j 到 i，不是同一個數。而能量函數每一對只需要一個數。
+</p>
+
+<p>差多少？量了才知道：</p>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>d<sub>ij</sub> 與 d<sub>ji</sub> 的相對差</th><th>數值</th></tr></thead>
+  <tbody>
+    <tr><td>中位數</td><td class="num">25.8%</td></tr>
+    <tr><td>第 95 百分位</td><td class="num">114.6%</td></tr>
+    <tr><td>最大</td><td class="num">174.2%</td></tr>
+    <tr><td>最大絕對差</td><td class="num">395.6 µm</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>
+  原因不難理解：一顆結構緊湊的神經元若坐落在另一顆延展很開的神經元的地盤裡，
+  從緊湊那顆看過去距離很近，從延展那顆看回來卻很遠。
+  這裡取兩個方向的平均當作 <code>d<sub>ij</sub></code>，並把這個選擇寫在程式註解裡。
+</p>
+
+<div class="note caveat">
+  <span class="tag">另一個要處理的</span>
+  <p>
+    41.5% 的體素被多顆共用，所以取樣距離出現 0 是有可能的，而能量函數要除以 <code>d<sub>ij</sub></code>。
+    這裡把距離下限設在 1.0 µm——一個體素，也就是影像本身能分辨的最小間隔。
+    實際上 k=100 時最小的 <code>d<sub>ij</sub></code> 是 11.4 µm，沒有觸到這個下限，
+    但下限還是得存在，否則它就是一顆等著被踩的地雷。
+  </p>
+</div>
+
+
+<h2><span class="act">第 6 幕</span>k=100 夠嗎？粗糙的估計，穩固的決定</h2>
+
+<p>
+  每顆神經元有二三十萬個體素，論文只取 100 個。這個估計有多準？
+  用 k=10,000 當基準比對：
+</p>
+
+<figure class="plot wide">
+  <img src="img/sampling.png" alt="左：k 愈小，d_ij 相對於 k=10,000 的誤差愈大，k=100 時中位數 14.5%、第 95 百分位 103%。右：用不同 k 訓練出的配色，一律以 k=10,000 矩陣評分，能量降幅都在 16.2–16.8% 之間。">
+  <figcaption>
+    左：k=100 的 <code>d<sub>ij</sub></code> 中位誤差 14.5%，第 95 百分位 103%。
+    右：把每個 k 訓練出的配色<strong>一律用 k=10,000 的矩陣評分</strong>——差異落在 0.6 個百分點內。
+  </figcaption>
+</figure>
+
+<p>
+  左邊看起來很糟：k=100 時一半的距離誤差超過 14.5%，
+  而且最小距離隨 k 單調下降（11.4 → 2.9 µm），到 k=10,000 都還沒收斂。
+</p>
+
+<p>
+  但右邊才是該問的問題。距離矩陣不是目的，它是餵給優化器的輸入；
+  真正要問的是<strong>換一個更準的矩陣，配色會變好嗎</strong>。
+  把五個 k 訓練出的結果全部用同一個 k=10,000 矩陣評分：16.3、16.8、16.7、16.3、16.2 個百分點。
+  用最粗糙的矩陣訓練，和用最準的矩陣訓練，結果一樣好。
+</p>
+
+<div class="note">
+  <span class="tag">學到的</span>
+  <p>
+    「這個估計不準」和「這個估計不夠用」是兩個問題。
+    優化器只需要距離的<strong>相對排序</strong>大致正確，取樣雜訊在 4,950 對的加總裡被平均掉了。
+    論文選 k=100 是對的，而且 k=10,000 要跑 190 秒、k=100 只要 0.3 秒。
+  </p>
+</div>
+
+
+<h2><span class="act">第 7 幕</span>步驟四五：β 沒有可以照抄的值</h2>
+
+<p>能量函數是這個式子：</p>
+
+<pre><code>E(H) = Σ    1 / ( d_ij · min(Δθ_ij, 360° − Δθ_ij) )
+      i&gt;j</code></pre>
+
+<p>
+  空間近（<code>d</code> 小）又顏色像（<code>Δθ</code> 小）的組態，分母小、能量大，因而被懲罰。
+  色相取 <code>min(Δ, 360−Δ)</code> 是因為色相環是環狀的，359° 與 1° 只差 2°。
+  N 個色相均分 360°，H 是一個排列，所以 <code>Δθ</code> 永遠不會是 0。
+</p>
+
+<p>
+  Metropolis 接受準則裡的 β，論文只說是「可調參數」。
+  問題是 β 的合理範圍完全由 ΔE 的尺度決定，而 ΔE 的尺度由 <code>d<sub>ij</sub></code> 的物理單位決定。
+  換一組資料、換一個單位，別人論文裡的 β 就完全沒有意義。
+</p>
+
+<p>
+  所以這裡不猜，用探測的方式校準：先隨機走 1,000 步，量出「往上走的一步」的 ΔE 中位數
+  （本資料為 8.06×10⁻³），再反推讓這種一步以指定機率被接受的 β。然後掃描。
+</p>
+
+<figure class="plot wide">
+  <img src="img/convergence.png" alt="左：三條獨立 Monte Carlo 鏈的能量下降曲線，論文的 10N=1000 步標在中間，實際到 20,000 步仍在下降。右：β 掃描，實際接受率從 0.62 降到 0.015 時，能量降幅從 16.0% 增加到 20.5%。">
+  <figcaption>
+    左：三條獨立的鏈。論文的 10N（此處為 1,000 步）標成虛線——那時候還沒收斂。
+    右：β 掃描。橫軸是實際接受率，愈往左愈貪婪。
+  </figcaption>
+</figure>
+
+<p>
+  掃描結果和直覺相反。模擬退火的常識是接受率抓在 30–50% 附近，
+  但這裡一路往貪婪走都還在改善：接受率 0.62 時降幅 16.0%，接受率 0.015 時降幅 20.5%。
+</p>
+
+<p>不過並不是愈貪婪愈好，兩個對照組把區間夾出來了：</p>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>設定</th><th>實際接受率</th><th>能量降幅</th></tr></thead>
+  <tbody>
+    <tr><td>β = 91（接受率 0.62）</td><td class="num">0.621</td><td class="num">16.0%</td></tr>
+    <tr><td>β = 606</td><td class="num">0.102</td><td class="num">19.0%</td></tr>
+    <tr><td><strong>β = 2,425（採用）</strong></td><td class="num">0.015</td><td class="num"><strong>20.5%</strong></td></tr>
+    <tr><td>純貪婪（完全不接受往上）</td><td class="num">0.004</td><td class="num">19.8%</td></tr>
+    <tr><td>模擬退火（β 增為 100 倍）</td><td class="num">—</td><td class="num">20.4%</td></tr>
+    <tr><td>模擬退火（β 增為 1000 倍）</td><td class="num">—</td><td class="num">20.4%</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>
+  純貪婪確實比較差，所以論文強調的「允許往壞方向走」是有作用的——
+  只是作用比預期小（20.5% vs 19.8%）。
+  而模擬退火，在同樣步數下沒有比固定 β 好。這條路試了，沒有採用。
+</p>
+
+
+<h2><span class="act">第 8 幕</span>優化器是對的嗎？用 8! 窮舉來問</h2>
+
+<p>
+  這類程式失敗的方式是安靜的：能量函數寫錯、移動寫錯，
+  它照樣回傳一個排列，畫出來照樣是一張五彩繽紛的腦。所以要有能證偽的檢查。
+</p>
+
+<p>N=8 時排列只有 40,320 種，可以窮舉。這就是判準：</p>
+
+<pre><code>PASS  test_energy_matches_naive_double_loop
+      向量化能量 == 論文式子的樸素雙迴圈 (n=9, E=0.006895)
+PASS  test_energy_invariant_under_global_hue_rotation
+      能量在 11 種全域色相旋轉下不變
+PASS  test_hue_separation_wraps_circularly
+      色相差在 360° 環繞 (1° vs 359° → 2.0°)
+PASS  test_monte_carlo_reaches_the_true_optimum
+      MC 找到窮舉最佳解 (E=0.003354)，搜尋空間 8! = 40,320
+PASS  test_result_is_a_permutation
+      結果是 50 個色相的真排列（沒有重複、沒有遺失）</code></pre>
+
+<p>
+  「能量在全域色相旋轉下不變」這條特別有用——
+  只有色相<strong>差</strong>進入 E，所以把每個色相都轉同樣角度，能量必須一模一樣。
+  如果環繞計算寫錯，這條會立刻失敗。
+</p>
+
+<p>
+  這件事之所以重要，是因為下一節的結論需要它。
+</p>
+
+
+<h2><span class="act">第 9 幕</span>總能量是個會騙人的指標</h2>
+
+<p>
+  優化器經窮舉驗證是對的，但在 N=100 上，總能量只降到大約比隨機低 20% 就飽和了。
+  加步數（20,000 → 200,000）只多擠出 0.7 個百分點。
+</p>
+
+<p>
+  一開始我以為這是優化器不夠力。不是。原因在能量函數的結構：
+  N 個色相均分 360°，任何排列的<strong>平均</strong>色相差都是 90.9°——這是常數，動不了。
+  優化器能做的只是<strong>重新分配</strong>：把更大的色相差讓給空間相鄰的對，代價是讓遠的對靠近一點。
+  而 4,950 對裡絕大多數是遠的，它們的貢獻淹沒了總和。
+</p>
+
+<p>所以換一個指標。真正該問的是：那些會撞在一起的對，拿到多大的色相差？</p>
+
+<figure class="plot wide">
+  <img src="img/discriminability.png" alt="左：納入愈接近的神經元對，Kaleido 的平均色相差愈高（最近 1% 達 104.8 度），隨機配色恆為 91 度左右。右：最接近的 248 對中，各色相差門檻下的撞色數，Kaleido 一致低於隨機配色。">
+  <figcaption>
+    左：橫軸是納入計算的範圍。全部 4,950 對時兩者都是 90.9°（常數）；
+    只看最接近的 1% 時，Kaleido 給到 104.8°，隨機配色仍是 91.5°。
+    右：既空間相鄰、色相又相近的「撞色」對數。
+  </figcaption>
+</figure>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>納入的神經元對</th><th>對數</th><th>隨機配色</th><th>Kaleido</th></tr></thead>
+  <tbody>
+    <tr><td>最接近的 1%</td><td class="num">50</td><td class="num">91.5°</td><td class="num">104.8°</td></tr>
+    <tr><td>最接近的 2%</td><td class="num">99</td><td class="num">92.3°</td><td class="num">98.5°</td></tr>
+    <tr><td>最接近的 5%</td><td class="num">248</td><td class="num">90.8°</td><td class="num">100.1°</td></tr>
+    <tr><td>最接近的 10%</td><td class="num">495</td><td class="num">90.9°</td><td class="num">96.4°</td></tr>
+    <tr><td>全部</td><td class="num">4,950</td><td class="num">90.9°</td><td class="num">90.9°</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>
+  最後一列正是重點：<strong>整體看兩者完全一樣，這正是總能量指標失靈的原因</strong>。
+  差別全在分布的哪一端。看上尾就清楚了：
+</p>
+
+<figure class="plot wide">
+  <img src="img/energy-distribution.png" alt="左：全部 4,950 對的能量分布，Kaleido 與隨機配色幾乎重疊。右：超過能量門檻的對數（存活曲線），高門檻處 Kaleido 遠低於隨機配色。">
+  <figcaption>
+    左：全部 4,950 對的能量分布——兩者幾乎重疊。
+    右：同一批資料的存活曲線。20 次隨機抽樣各自計算（若先逐對平均，尾巴會被平均掉）。
+  </figcaption>
+</figure>
+
+<div class="stat-row">
+  <div class="stat"><b>39.0 → 22</b><span>最接近 248 對中的撞色數<br>（色相差 &lt; 30°）</span></div>
+  <div class="stat"><b>112 → 80</b><span>能量超過 2×10⁻³ 的對數</span></div>
+  <div class="stat"><b>0.0177 → 0.0049</b><span>最大單對能量（降為 1/3.6）</span></div>
+</div>
+
+<div class="note catch">
+  <span class="tag">我在這裡犯的錯</span>
+  <p>
+    右圖第一版是錯的，而且畫出來 Kaleido 看起來比隨機配色<strong>更糟</strong>。
+    原因是我把 20 次隨機抽樣<strong>逐對取平均</strong>之後才算百分位——
+    平均會把極端值抹掉，等於在比較「一次 Kaleido」和「20 次隨機的平均」。
+    正確做法是每次抽樣各自計算，再看這 20 條曲線的分布。
+    修好之後方向就對了。
+  </p>
+</div>
+
+
+<h2><span class="act">第 10 幕</span>步驟六七：同一個事實咬人第二次，方向相反</h2>
+
+<p>
+  輸出的規則是：色相來自優化結果，飽和度固定為 1，
+  明度是該體素正規化後的訊號強度；原始強度影像另外作為 α 通道。
+  HSV 轉成 8 位元 RGB。
+</p>
+
+<p>
+  寫完之後有個檢查發現對不上：合併後佔用的體素是 15,684,811 個，
+  但 α 通道非零的只有 15,333,018 個。差了 351,793 個。
+</p>
+
+<p>
+  原因是 8 位元量化。正規化後強度低於 0.5/255 的體素，四捨五入之後 α 變成 0，
+  完全透明。它們還在身分對照表裡，但在畫面上消失了。
+</p>
+
+<p>誰被量化掉了？</p>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>體積群</th><th>最小可能的正規化值</th><th>被量化為透明的比例</th></tr></thead>
+  <tbody>
+    <tr><td>24 個低值域（max = 255）</td><td class="num">1/255 = 0.00392</td><td class="num">0.00%</td></tr>
+    <tr><td>76 個高值域（max = 4095）</td><td class="num">1/4095 = 0.00024</td><td class="num">3.04%</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="note catch">
+  <span class="tag">值得停下來看的對稱</span>
+  <p>
+    這和第 4 幕<strong>正好相反</strong>。
+  </p>
+  <p>
+    在步驟一，直接比較儲存值會讓 24 個低值域體積系統性地輸掉 127 萬個體素。
+    在步驟六，8 位元量化只傷 76 個高值域體積，低值域那 24 個一個都沒掉——
+    因為它們的最小非零正規化值是 1/255，本來就高於量化門檻。
+  </p>
+  <p>
+    同一個事實（一批資料裡有兩種位元深度），
+    在管線的兩個不同階段各造成一次偏差，方向還相反。
+    這種東西不會被單一的「檢查一次」抓到，
+    只會被「每個階段都問一次同樣的問題」抓到。
+  </p>
+</div>
+
+<p>
+  這裡沒有「修正」它——論文明確指定 8 位元輸出，
+  而且被丟掉的是低於該神經元峰值 0.2% 的體素，本來就在雜訊底層。
+  但它被量出來、記下來了。
+</p>
+
+
+<h2><span class="act">第 11 幕</span>合併真的省記憶體嗎？在 N=100 時</h2>
+
+<p>
+  Kaleido 省記憶體的關鍵動作是把所有神經元合併成<strong>單一 RGBA 物件</strong>，
+  代價是失去個別操作能力。這個交換在 N=100 划算嗎？
+</p>
+
+<p>
+  我第一版的圖是錯的：拿 100 個 <code>.am</code> 檔在磁碟上的大小（68 MB）除以 100，
+  當作「每顆一個物件」的單位成本去外推。這個基準錯了兩層——
+  那是<strong>壓縮過</strong>的，而且是<strong>裁切到各自外接盒</strong>的。
+  渲染器要拿在手上的不是這個。
+</p>
+
+<figure class="plot wide">
+  <img src="img/memory.png" alt="左：五種表示法在 N=100 的實測大小，從 68 MB 到 33,364 MB。右：每顆一個物件呈線性成長、合併 RGBA 固定為 667 MB，兩線在約 14 顆處交叉。">
+  <figcaption>
+    左：五種表示法的實測大小。右：兩種策略隨神經元數的成長。
+  </figcaption>
+</figure>
+
+<div class="tablewrap">
+<table>
+  <thead><tr><th>表示法</th><th>大小</th></tr></thead>
+  <tbody>
+    <tr><td>100 個原始 <code>.am</code> 檔（壓縮、裁切）</td><td class="num">68 MB</td></tr>
+    <tr><td>解壓後（仍裁切）——渲染器實際要持有的</td><td class="num">4,886 MB</td></tr>
+    <tr><td>若每顆都存滿共同網格（論文描述的形式）</td><td class="num">33,364 MB</td></tr>
+    <tr><td><strong>合併 RGBA（未壓縮）</strong></td><td class="num"><strong>667 MB</strong></td></tr>
+    <tr><td>合併 RGBA（zlib 壓縮）</td><td class="num">48 MB</td></tr>
+  </tbody>
+</table>
+</div>
+
+<p>
+  對照正確的基準，論文的主張成立：4,886 MB → 667 MB，7.3 倍；
+  對照論文描述的未裁切形式則是 50 倍。
+  而且合併後壓縮的 48 MB 比 100 個原始檔加起來（68 MB）還小。
+</p>
+
+<p>
+  更重要的是右圖的形狀：合併後的大小<strong>由網格決定，與神經元數無關</strong>。
+  兩條線在約 14 顆處交叉——低於這個數，合併反而虧。
+  這也解釋了論文為什麼要拿 10,000 顆來展示：交換划不划算，取決於 N。
+</p>
+
+
+<h2><span class="act">第 12 幕</span>結果</h2>
+
+<figure class="wide">
+  <img src="img/plate-kaleido.png" alt="100 顆神經元經 Kaleido 配色後的三個正交投影：沿 z 軸（可見兩側視葉與中央腦）、沿 y 軸、沿 x 軸。每張都附 100 微米比例尺。">
+  <figcaption>
+    100 顆神經元，Kaleido 配色，三個正交投影。
+    直接體積渲染（前到後 alpha 合成），三張共用同一比例（1 px = 1 µm）。
+    顯示用 gamma 2.2，只作用在合成之後，不回饋進資料。
+  </figcaption>
+</figure>
+
+<p>
+  和隨機配色並排。兩張圖的幾何完全相同——α 通道逐位元一致，測試有檢查——
+  唯一的差別是色相：
+</p>
+
+<figure class="wide">
+  <img src="img/compare-full.png" alt="左為隨機配色，右為 Kaleido 配色的同一批 100 顆神經元沿 z 軸投影。隨機配色下大片區域偏向同一色調，Kaleido 配色較為均勻分散。">
+  <figcaption>左：隨機配色（brainbow 式）。右：Kaleido 配色。</figcaption>
+</figure>
+
+<p>
+  隨機配色的問題在整體圖上就看得到：左側視葉整片偏紫、右側整片偏青。
+  不是因為那裡的神經元真的比較像，只是幾顆體積大的神經元剛好抽到相近的色相。
+  放大到最擁擠的區域更清楚——這個區域是<strong>用佔用密度自動選出來的</strong>，
+  不是挑一個對 Kaleido 有利的地方：
+</p>
+
+<figure class="wide">
+  <img src="img/compare-zoom.png" alt="同一個 220 微米見方的擁擠區域，放大三倍。左為隨機配色，左上角數個相鄰胞體呈相近的洋紅與紫色；右為 Kaleido 配色，同一批胞體分別為黃、藍、青、綠、洋紅。">
+  <figcaption>
+    最擁擠的 220×220 µm 區域，放大 3×。注意左上角那叢相鄰的胞體。
+  </figcaption>
+</figure>
+
+<h3>顏色作為資料圖層</h3>
+
+<p>
+  既然色相是可以指定的，就不必只用來區辨。
+  把同一批神經元改依 driver 品系上色——也就是各自的推定神經傳導物質：
+</p>
+
+<figure class="wide">
+  <img src="img/driver-colour.png" alt="100 顆神經元依 driver 品系上色的沿 z 軸投影，附圖例：TH 33 顆為紅色、Trh 24 顆為黃綠、VGlut 18 顆為綠色、Tdc2 13 顆為青色、fru 8 顆、Gad1 2 顆、5-HT1B 與 Cha 各 1 顆。">
+  <figcaption>
+    依 driver 上色。TH（多巴胺，33 顆）、Trh（血清素，24）、VGlut（麩胺酸，18）、
+    Tdc2（章魚胺／酪胺，13）、fru（8）、Gad1（GABA，2）、5-HT1B（1）、Cha（乙醯膽鹼，1）。
+  </figcaption>
+</figure>
+
+<p>
+  和上面那張是同一批資料、同一個渲染管線，只換了色相來源。
+  空間結構立刻浮現：TH 集中在中央腦，VGlut 大量分布於兩側視葉。
+  這就是論文說的「顏色從讓人看得清楚，升級成一個可以拿來發現東西的資料圖層」。
+</p>
+
+<div class="note caveat">
+  <span class="tag">保留</span>
+  <p>
+    這 100 顆是既有的一個子集，不是為了任何生物學問題設計的取樣，
+    而且 driver 品系只是<strong>推定的</strong>神經傳導物質。
+    上面那句話講的是這個機制能做什麼，不是一項發現。
+    原論文在做類似展示時也把措辭壓得很低，稱之為「快速的印象」。
+  </p>
+</div>
+
+
+<h2><span class="act">收</span>十條原則</h2>
+
+<ol class="principles">
+  <li><strong>先確認前提，再開始實作。</strong>Kaleido 的每一步都預設神經元已在標準腦座標系裡。
+      拿到不對的階段的資料，寫得再對的程式也在算沒有意義的東西。</li>
+  <li><strong>判準要挑對。</strong>Warp 版的 lattice 尺寸還是每顆都不同，
+      看起來跟未對齊的版本一樣。真正的判準是體素尺寸一不一致。</li>
+  <li><strong>把「錯了會看不出來」的地方列出來，逐一寫成檢查。</strong>
+      形狀轉置、軸序顛倒、次體素位移、字型缺字——這些全部通不過肉眼，但都通得過測試。</li>
+  <li><strong>讓檢查有可能失敗。</strong>「解壓長度 ≥ 應有長度」永遠會過；
+      改成「剛好等於」才擋得住轉置。</li>
+  <li><strong>檔頭說的不一定是真的。</strong>100 個檔都寫 <code>ushort</code>，
+      實際有兩種值域。要問的不是「宣告了什麼」，是「實際值長什麼樣」。</li>
+  <li><strong>同一個資料特性會在不只一個階段咬人，方向可能相反。</strong>
+      兩種位元深度在步驟一傷低值域那群，在步驟六傷高值域那群。</li>
+  <li><strong>能找到可窮舉的小案例，就一定要做。</strong>N=8 時 8!=40,320 可以窮舉，
+      這是唯一能證明優化器真的找到最佳解的方式，而不是「看起來有變好」。</li>
+  <li><strong>指標會騙人。</strong>總能量只降 20% 就飽和，讓人以為優化失敗；
+      但平均色相差在任何配色下都是 90.9° 這個常數——差別全在分布的尾端。</li>
+  <li><strong>沒有可移植的超參數。</strong>β 的尺度由 <code>d<sub>ij</sub></code> 的物理單位決定。
+      照抄別人的值等於沒設。要從自己資料的 ΔE 尺度校準，然後掃描。</li>
+  <li><strong>比較的基準要講清楚是什麼。</strong>「合併省記憶體」——比誰？
+      比壓縮又裁切的檔案是虧的；比渲染器實際要持有的是省 7.3 倍。
+      不說清楚基準，這句話沒有真假可言。</li>
+</ol>
+
+
+<h2><span class="act">附</span>怎麼重跑</h2>
+
+<pre><code># 環境（numpy 2.x + scipy + PIL + matplotlib）
+.venv/bin/python -m pip install "numpy&gt;=2.1" matplotlib
+
+# 三組測試：讀檔器、優化器、渲染
+.venv/bin/python kaleido/test_amreader.py
+.venv/bin/python kaleido/test_optimize.py
+.venv/bin/python kaleido/test_render.py
+
+# 主管線：七個步驟，約 40 秒
+.venv/bin/python run_kaleido.py
+
+# 兩個校準掃描（k 與 β），k=10,000 的距離矩陣約需 3 分鐘
+.venv/bin/python run_sweeps.py
+
+# 圖
+.venv/bin/python make_figures.py</code></pre>
+
+<p>
+  <code>run_kaleido.py</code> 會把它依據的每一個數字寫進 <code>out/results.json</code>，
+  這份教材裡的數字全部從那裡來。
+</p>
+
+<h3>還沒做的事</h3>
+
+<ul>
+  <li>沒有做互動式的 NOI 查詢介面。身分對照表已經建好
+      （15,684,811 個體素都能回查到神經元），但只有程式介面，沒有點擊查詢的網頁。</li>
+  <li>色相區辨對色覺異常者的可用性沒有評估。這是原論文也沒討論的問題，
+      而且飽和度被固定為 1、明度被訊號強度佔用，可用的色彩空間本來就只剩色相一個維度。</li>
+  <li>沒有處理「合併後失去個別操作能力」的補救。單顆 highlight、隱藏、改色階都做不到。</li>
+  <li>距離定義用的是論文的平均最近鄰距離。對<strong>視覺</strong>混淆而言，
+      接觸程度可能比平均距離更相關——一對只在某段分支貼在一起、其餘各奔東西的神經元，
+      平均距離很大，但那段貼合處照樣會糊掉。這個替代定義沒有測。</li>
+</ul>
+
+</div>
+
+<footer>
+  <div class="wrap">
+    <p>EP04 · 復刻 Kaleido。程式與資料在同一個目錄樹下，離線可重跑。</p>
+    <p>原論文：Ting-Yuan Wang、Nan-Yow Chen、Guan-Wei He（三人並列第一）、Guo-Tzau Wang、
+       Chi-Tin Shih、Ann-Shyn Chiang (2018)
+       <em>Kaleido: Visualizing Big Brain Data with Automatic Color Assignment</em>,
+       Neuroinformatics. doi:10.1007/s12021-018-9363-3</p>
+  </div>
+</footer>

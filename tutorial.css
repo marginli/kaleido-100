@@ -1,0 +1,263 @@
+/* EP04 tutorial stylesheet. Self-contained: no external fonts, no external assets.
+   Palette is taken from the figures themselves -- the magenta/blue pair that
+   marks Kaleido against random throughout the plots -- so page and plates read
+   as one piece of work. Neutrals carry a slight blue-violet bias toward the
+   accent rather than sitting on pure grey. */
+
+:root {
+  --bg: #fbfbfc;
+  --panel: #ffffff;
+  --ink: #1a1a20;
+  --ink-soft: #52525e;
+  --ink-faint: #82828f;
+  --rule: #e2e2e9;
+  --accent: #c2185b;
+  --accent-soft: #fdeef4;
+  --cool: #1565c0;
+  --cool-soft: #eaf2fb;
+  --warn: #9a4700;
+  --warn-soft: #fdf1e4;
+  --code-bg: #f3f3f7;
+  --focus: #1565c0;
+
+  --measure: 46rem;      /* reading column */
+  --bleed: 64rem;        /* widest a figure may go */
+  --gutter: 1.25rem;
+  --step: 0.85rem;       /* base vertical rhythm */
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #131318;
+    --panel: #1b1b22;
+    --ink: #e9e9ef;
+    --ink-soft: #b1b1bd;
+    --ink-faint: #85858f;
+    --rule: #2e2e38;
+    --accent: #ff85ae;
+    --accent-soft: #2b1621;
+    --cool: #82b6f2;
+    --cool-soft: #142031;
+    --warn: #e2a865;
+    --warn-soft: #2a2014;
+    --code-bg: #22222b;
+    --focus: #82b6f2;
+  }
+}
+
+:root[data-theme="dark"] {
+  --bg: #131318;
+  --panel: #1b1b22;
+  --ink: #e9e9ef;
+  --ink-soft: #b1b1bd;
+  --ink-faint: #85858f;
+  --rule: #2e2e38;
+  --accent: #ff85ae;
+  --accent-soft: #2b1621;
+  --cool: #82b6f2;
+  --cool-soft: #142031;
+  --warn: #e2a865;
+  --warn-soft: #2a2014;
+  --code-bg: #22222b;
+  --focus: #82b6f2;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Noto Sans CJK TC", "Noto Sans TC", "PingFang TC",
+               "Microsoft JhengHei", system-ui, -apple-system, sans-serif;
+  font-size: 17px;
+  line-height: 1.85;
+  letter-spacing: .01em;
+}
+
+:where(a, button, summary):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+/* ------------------------------------------------------------------ layout
+
+   The reading column and the wider figures share one grid, so a full-bleed
+   figure never needs 100vw -- which would include the scrollbar and push the
+   page sideways. Named columns keep both tracks derived from the same box. */
+
+.wrap {
+  display: grid;
+  grid-template-columns:
+    [full-start] minmax(var(--gutter), 1fr)
+    [content-start] minmax(0, var(--measure))
+    [content-end] minmax(var(--gutter), 1fr)
+    [full-end];
+}
+/* min-width:0 defeats the automatic minimum size of a grid item, which would
+   otherwise let an unbreakable line inside a code block or table widen the
+   track and push the whole page sideways. */
+.wrap > * { grid-column: content; min-width: 0; }
+
+/* Grid does not collapse margins, so spacing runs in one direction only:
+   every block states the space above it and nothing states space below. */
+.wrap > * { margin: var(--step) 0 0; }
+.wrap > :first-child { margin-top: 0; }
+
+/* ------------------------------------------------------------------ header */
+
+header.masthead {
+  border-bottom: 1px solid var(--rule);
+  background: var(--panel);
+  padding: 3.5rem 0 2.5rem;
+}
+.eyebrow {
+  font-size: .8rem; letter-spacing: .16em; text-transform: uppercase;
+  color: var(--accent); font-weight: 600;
+}
+h1 {
+  font-size: clamp(1.7rem, 1.15rem + 2.4vw, 2.15rem);
+  line-height: 1.32; font-weight: 700; letter-spacing: -.005em;
+  text-wrap: balance; margin-top: .55rem;
+}
+.standfirst { color: var(--ink-soft); font-size: 1.03rem; margin-top: .85rem; }
+.meta {
+  margin-top: 1.6rem; padding-top: 1.1rem; border-top: 1px solid var(--rule);
+  color: var(--ink-faint); font-size: .86rem; line-height: 1.72;
+}
+
+/* ------------------------------------------------------------------ type */
+
+h2 {
+  font-size: 1.33rem; line-height: 1.42; font-weight: 700;
+  margin-top: 3.2rem; padding-top: 1.6rem; border-top: 1px solid var(--rule);
+  text-wrap: balance;
+}
+h2 .act {
+  display: block; font-size: .76rem; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--accent); font-weight: 600;
+  margin-bottom: .3rem;
+}
+h3 { font-size: 1.04rem; font-weight: 700; margin-top: 2.1rem; text-wrap: balance; }
+h2 + p, h2 + .lede { margin-top: .45rem; }
+h3 + p { margin-top: .35rem; }
+p { text-wrap: pretty; }
+a { color: var(--cool); text-underline-offset: .18em; }
+ul, ol { padding-left: 1.35rem; }
+li { margin: .35rem 0; }
+li p { margin: .3rem 0 0; }
+code {
+  font-family: "DejaVu Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .86em; background: var(--code-bg); padding: .12em .38em;
+  border-radius: 3px;
+  /* Filenames like *_seg001_warp_volume.am have no break opportunity of their
+     own and will push a narrow page sideways; allow a break anywhere. */
+  overflow-wrap: anywhere;
+}
+pre {
+  background: var(--code-bg); border: 1px solid var(--rule); border-radius: 6px;
+  padding: .9rem 1rem; overflow-x: auto; font-size: .84rem; line-height: 1.62;
+}
+pre code { background: none; padding: 0; font-size: 1em; }
+.lede { font-size: 1.07rem; color: var(--ink-soft); }
+
+/* ------------------------------------------------------------------ figures */
+
+figure { margin-top: 1.9rem; }
+figure img {
+  display: block; width: 100%; height: auto; border-radius: 6px;
+  border: 1px solid var(--rule); background: #000;
+}
+figure.plot img { background: #fff; }
+figcaption {
+  color: var(--ink-faint); font-size: .84rem; line-height: 1.7; margin-top: .6rem;
+}
+/* Wider than the reading column, still inside the page box. */
+.wrap > figure.wide {
+  grid-column: full;
+  justify-self: center;
+  width: min(var(--bleed), 100%);
+}
+
+/* ------------------------------------------------------------------ tables */
+
+.tablewrap { overflow-x: auto; margin-top: 1.4rem; }
+table { border-collapse: collapse; width: 100%; font-size: .9rem; }
+th, td {
+  text-align: left; padding: .5rem .7rem; border-bottom: 1px solid var(--rule);
+  vertical-align: top; line-height: 1.62;
+}
+th { font-weight: 700; color: var(--ink-soft); font-size: .82rem;
+     letter-spacing: .03em; white-space: nowrap; }
+td.num { text-align: right; font-variant-numeric: tabular-nums;
+         font-family: "DejaVu Sans Mono", ui-monospace, monospace; font-size: .86rem;
+         white-space: nowrap; }
+tbody tr:hover { background: var(--code-bg); }
+
+/* ------------------------------------------------------------------ callouts */
+
+.note {
+  border-left: 3px solid var(--cool); background: var(--cool-soft);
+  padding: .9rem 1.1rem; margin-top: 1.5rem; border-radius: 0 5px 5px 0;
+  font-size: .95rem;
+}
+.note.catch { border-left-color: var(--accent); background: var(--accent-soft); }
+.note.caveat { border-left-color: var(--warn); background: var(--warn-soft); }
+.note p { margin-top: .6rem; }
+.note p:first-of-type { margin-top: 0; }
+.note .tag {
+  display: block; font-size: .72rem; letter-spacing: .1em;
+  text-transform: uppercase; font-weight: 700; margin-bottom: .3rem;
+  color: var(--cool);
+}
+.note.catch .tag { color: var(--accent); }
+.note.caveat .tag { color: var(--warn); }
+
+/* ------------------------------------------------------------------ stats */
+
+.stat-row {
+  display: grid;
+  /* min(8.5rem, 100%) rather than a bare 8.5rem: on a narrow screen the track
+     floor would otherwise exceed the available width and widen the page. */
+  grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
+  gap: .8rem; margin-top: 1.6rem;
+}
+.stat {
+  background: var(--panel); border: 1px solid var(--rule); border-radius: 6px;
+  padding: .8rem .9rem; min-width: 0;
+}
+.stat b {
+  display: block; font-size: 1.22rem; line-height: 1.32; font-weight: 700;
+  font-variant-numeric: tabular-nums; letter-spacing: -.015em;
+  /* Figures like 923×512×353 offer no break opportunity and would otherwise
+     set the card's minimum width. */
+  overflow-wrap: anywhere;
+}
+.stat span { display: block; font-size: .78rem; color: var(--ink-faint);
+             line-height: 1.5; margin-top: .2rem; }
+
+/* The ten principles are a list, not a sequence -- numbered because the page
+   refers to them by number, not because they must be followed in order. */
+ol.principles { counter-reset: p; list-style: none; padding-left: 0; }
+ol.principles li {
+  counter-increment: p; position: relative; padding-left: 2.4rem; margin: 1rem 0;
+}
+ol.principles li::before {
+  content: counter(p); position: absolute; left: 0; top: .25rem;
+  width: 1.7rem; height: 1.7rem; border-radius: 50%;
+  background: var(--accent); color: var(--panel);
+  font-size: .82rem; font-weight: 700; font-variant-numeric: tabular-nums;
+  display: grid; place-items: center;
+}
+
+/* ------------------------------------------------------------------ footer */
+
+footer {
+  margin-top: 4rem; border-top: 1px solid var(--rule); background: var(--panel);
+  padding: 2rem 0 3rem; color: var(--ink-faint); font-size: .86rem;
+}
+footer .wrap > * { margin-top: .4rem; }
+footer .wrap > :first-child { margin-top: 0; }
